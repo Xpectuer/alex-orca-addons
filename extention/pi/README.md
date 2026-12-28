@@ -32,6 +32,8 @@ export ORCA_GUARDED_CWDS='~/coordination:~/other-main-chat'
 ```
 
 An empty list disables guarding. Unset the variable to restore detection.
+Existing directories are compared by real path, so a symlink and its target
+match the same session. This also applies to linked homes and direct children.
 
 ## Behavior
 
@@ -46,6 +48,6 @@ An empty list disables guarding. Unset the variable to restore detection.
   are checked against the allowed paths. In-place editors such as `sed -i`
   are blocked conservatively.
 
-This is a workflow guard. It uses lexical paths and shell heuristics, so
-symlinks, shell expansion, directory changes and arbitrary scripts can
+For new files, the guard resolves the nearest existing ancestor. This is a
+workflow guard. Broken links, shell expansion, directory changes and scripts can
 produce missed detections or false positives. Use OS isolation for security.

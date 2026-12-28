@@ -1,27 +1,51 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
 function resolvePath(value: string): string {
-  return path.resolve(process.cwd(), value.replace(/^~(?=[/\\]|$)/, () => os.homedir()));
+  const absolute = path.resolve(process.cwd(), value.replace(/^~(?=[/\\]|$)/, () => os.homedir()));
+  // A new write target may have several missing components under a symlink.
+  let existing = absolute;
+  while (true) {
+    try {
+      return path.resolve(realpathSync.native(existing), path.relative(existing, absolute));
+    } catch {
+      const parent = path.dirname(existing);
+      if (parent === existing) return absolute;
+      existing = parent;
+    }
+  }
 }
 
 function isGuarded(): boolean {
-  const cwd = process.cwd();
+  const cwd = resolvePath(process.cwd());
   const override = process.env.ORCA_GUARDED_CWDS;
   if (override !== undefined) {
     return override.split(path.delimiter).some((entry) => entry !== "" && resolvePath(entry) === cwd);
   }
-  return path.dirname(cwd) === path.join(os.homedir(), ".orca", "bots");
+  const homes = resolvePath(path.join(os.homedir(), ".orca", "bots"));
+  if (path.dirname(cwd) === homes) return true;
+  // A direct child may itself link to a directory outside the homes directory.
+  try {
+    return readdirSync(homes, { withFileTypes: true }).some(
+      (entry) => entry.isSymbolicLink() && resolvePath(path.join(homes, entry.name)) === cwd,
+    );
+  } catch {
+    return false;
+  }
 }
 
 function isAllowedWritePath(raw: string): boolean {
-  const target = resolvePath(raw.replace(/^["']|["']$/g, ""));
+  const cleaned = raw.replace(/^["']|["']$/g, "");
+  // Device aliases such as /dev/stdout can resolve outside /dev on Linux.
+  if (path.resolve(cleaned).startsWith("/dev/")) return true;
+  const target = resolvePath(cleaned);
   const roots = [process.cwd(), os.tmpdir(), "/tmp", "/private/tmp", "/dev"];
   const scratch = process.env.ORCA_CHAT_SCRATCH_DIR;
-  if (scratch) roots.push(resolvePath(scratch));
+  if (scratch) roots.push(scratch);
   return roots.some((root) => {
-    const relative = path.relative(root, target);
+    const relative = path.relative(resolvePath(root), target);
     return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
   });
 }
