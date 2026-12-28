@@ -1,0 +1,51 @@
+# Pi dispatch guard
+
+Keep Orca main chats available for coordination. The extension checks Pi's
+`tool_call` event before execution. A blocked call explains why and suggests
+an Orca worker command with placeholders for the project, agent and task.
+
+## Install
+
+From the repository root on the target machine, run
+
+```sh
+mkdir -p ~/.pi/agent/extensions
+cp extention/pi/dispatch-guard.ts ~/.pi/agent/extensions/
+```
+
+Pi loads the extension in new sessions. Start a new session after copying
+the file or changing the launch environment.
+
+## Select main chats
+
+By default, the process working directory must be a direct child of
+`$HOME/.orca/bots`. The parent directory, deeper worker worktrees and
+unrelated sessions are unaffected. Selection depends only on the directory.
+
+Set `ORCA_GUARDED_CWDS` before launching Pi to replace automatic detection
+with an exact list of directories. Separate entries with Node's
+`path.delimiter` (`:` on Unix, `;` on Windows). A leading `~` expands to the
+home directory. For example, on Unix run
+
+```sh
+export ORCA_GUARDED_CWDS='~/coordination:~/other-main-chat'
+```
+
+An empty list disables guarding. Unset the variable to restore detection.
+
+## Behavior
+
+- Write and edit tools, including common aliases, may target the active
+  guarded directory, `ORCA_CHAT_SCRATCH_DIR` when set, `os.tmpdir()`, `/tmp`,
+  `/private/tmp` and `/dev/*` (including `/dev/null`). Relative paths resolve
+  against `process.cwd()`. Missing write targets are blocked.
+- Shell checks allow inspection such as `ls` and `git status`. They block
+  common builds, tests, installs, deployments, media processing and Git
+  mutations even when output goes to a temporary directory.
+- Common file operations such as `rm`, `mv`, `tee` and output redirections
+  are checked against the allowed paths. In-place editors such as `sed -i`
+  are blocked conservatively.
+
+This is a workflow guard. It uses lexical paths and shell heuristics, so
+symlinks, shell expansion, directory changes and arbitrary scripts can
+produce missed detections or false positives. Use OS isolation for security.
