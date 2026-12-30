@@ -80,9 +80,13 @@ function writeToolPath(input: any): string | undefined {
 
 const WORKER_HINT =
   "请派 worker 执行 `orca orchestration worker-start --worktree new-child --repo <project> --agent <agent> --spec '...'`。";
+const SSH_KIND = "SSH 命令";
+const SSH_HINT =
+  "受保护 bot 主对话禁止直接 SSH。请改用 Orca worker 到目标工作区执行：`orca orchestration worker-start --worktree new-child --repo <project> --agent <agent> --spec '...'`，或向已有 worker 发送任务 `orca orchestration send ...`。";
 
 function blockReason(kind: string, detail: string): string {
   const snippet = detail.length > 160 ? detail.slice(0, 157) + "..." : detail;
+  if (kind === SSH_KIND) return `[主对话护栏] 已拦截 ${kind}（${snippet}）。${SSH_HINT}`;
   return `[主对话护栏] 已拦截 ${kind}（${snippet}）。${WORKER_HINT}主对话可写入 ${process.cwd()}、聊天暂存目录、临时目录和 /dev 下的路径。`;
 }
 
@@ -178,28 +182,46 @@ function tokenize(segment: string): string[] {
 }
 
 const ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const PREFIX_WORDS = new Set(["sudo", "env", "command", "builtin", "time", "nohup", "exec", "nice", "rtk"]);
+const SHELL_PREFIX_WORDS = new Set(["if", "then", "elif", "else", "do", "while", "until", "!"]);
+const PREFIX_WORDS = new Set([
+  "sudo", "doas", "env", "command", "builtin", "time", "nohup", "exec", "nice",
+  "timeout", "gtimeout", "caffeinate", "rtk", "xargs", "sshpass",
+]);
+const PREFIX_ARG_OPTIONS: Record<string, readonly string[]> = {
+  sudo: ["-u", "-g", "-h", "-p", "-C", "-T", "-r", "-t", "-U", "-D", "-R"],
+  doas: ["-C", "-u"],
+  env: ["-u", "-C", "-S", "--unset", "--chdir", "--split-string"],
+  nice: ["-n", "--adjustment"],
+  exec: ["-a"],
+  timeout: ["-s", "--signal", "-k", "--kill-after"],
+  gtimeout: ["-s", "--signal", "-k", "--kill-after"],
+  caffeinate: ["-t", "-w"],
+  xargs: ["-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"],
+  sshpass: ["-p", "-f", "-d", "-P"],
+};
+const PREFIX_DURATION_WORDS = new Set(["timeout", "gtimeout"]);
 
 function stripPrefixes(tokens: string[]): string[] {
   let i = 0;
   while (i < tokens.length) {
     const t = tokens[i];
-    if (ASSIGN_RE.test(t)) {
+    if (ASSIGN_RE.test(t) || SHELL_PREFIX_WORDS.has(t)) {
       i++;
       continue;
     }
-    if (PREFIX_WORDS.has(t)) {
+    const base = path.basename(t);
+    if (!PREFIX_WORDS.has(base)) break;
+    i++;
+    const argOptions = PREFIX_ARG_OPTIONS[base];
+    while (i < tokens.length && tokens[i].startsWith("-")) {
+      const opt = tokens[i];
       i++;
-      // env/nice/rtk may take short options or a proxy subcommand
-      if (t === "nice" && tokens[i] === "-n") {
-        i += 2;
-        continue;
-      }
-      while (i < tokens.length && tokens[i].startsWith("-")) i++;
-      if (t === "rtk" && tokens[i] === "proxy") i++;
-      continue;
+      if (opt === "--") break;
+      if (base === "command" && /^-[pvV]+$/.test(opt) && /[vV]/.test(opt)) return [];
+      if (argOptions?.includes(opt) && i < tokens.length) i++;
     }
-    break;
+    if (PREFIX_DURATION_WORDS.has(base) && i < tokens.length && !tokens[i].startsWith("-")) i++;
+    if (base === "rtk" && tokens[i] === "proxy") i++;
   }
   return tokens.slice(i);
 }
@@ -400,7 +422,7 @@ function classifyRunner(base: string, args: string[]): string | null {
   if (base === "bash" || base === "sh" || base === "zsh" || base === "dash") {
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
-      if (a === "-c" && args[i + 1] !== undefined) return classifyCommand(args[i + 1]);
+      if ((a === "-c" || /^-[A-Za-z]*c[A-Za-z]*$/.test(a)) && args[i + 1] !== undefined) return classifyCommand(args[i + 1]);
       if (a.startsWith("-")) continue;
       if (isHeavyScriptName(path.basename(a))) return `重型脚本 (${base} ${a})`;
       return null;
@@ -458,9 +480,11 @@ function classifyTokens(rawTokens: string[]): string | null {
   const tokens = stripPrefixes(rawTokens);
   if (tokens.length === 0) return null;
   const cmd = tokens[0];
-  const base = path.basename(cmd);
+  const base = path.basename(cmd).replace(/^\\+/, "");
   const args = tokens.slice(1);
 
+  if (base === "ssh" || base === "ssh.exe") return SSH_KIND;
+  if (base === "eval") return classifyCommand(args.join(" "));
   if (base === "git") return classifyGit(tokens);
   if (base === "gh") return classifyGh(args);
   if (base === "ffmpeg" || base === "ffplay") return `渲染/媒体处理命令 (${base})`;

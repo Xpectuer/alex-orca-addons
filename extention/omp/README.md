@@ -59,6 +59,13 @@ Use `ORCA_GUARDED_CWDS` when only specific bots should be guarded.
 - Shell checks allow inspection such as `ls` and `git status`. They block
   common builds, tests, installs, deployments, media processing and Git
   mutations even when output goes to a temporary directory.
+- Direct SSH invocations are blocked in guarded sessions, including absolute
+  paths, common wrappers (`sudo`, `env`, `command`, `nohup`, `timeout`, `xargs`,
+  `sshpass`, `rtk` and similar), shell chains, subshells, command substitutions,
+  `bash -c` / `bash -lc`, and shell `eval`. The block reason tells the caller
+  to use an Orca worker (`worker-start` / `send`) for the target workspace
+  instead. Plain text or code that only mentions `ssh` (such as `echo ssh`,
+  `grep ssh`, inline Python/Node snippets or the `eval` tool) is not matched.
 - Common file operations such as `rm`, `mv`, `tee` and output redirections
   are checked against the allowed paths. In-place editors such as `sed -i`
   are blocked conservatively.
